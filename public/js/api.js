@@ -25,6 +25,15 @@ var Api = (function () {
     session: function () {
       return request("/api/session");
     },
+    verifyAccess: function (code) {
+      return request("/api/access", {
+        method: "POST",
+        body: JSON.stringify({ code: code })
+      });
+    },
+    lockAccess: function () {
+      return request("/api/access/lock", { method: "POST" });
+    },
     login: function (username, password) {
       return request("/api/login", {
         method: "POST",

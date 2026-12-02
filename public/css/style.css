@@ -1350,6 +1350,143 @@ body.admin-mode .col-aksi-head, body.admin-mode .col-aksi-cell { display: table-
 }
 
 /* --------------------------------------------------------------------------
+   Gerbang Kode Akses Disnaker
+   -------------------------------------------------------------------------- */
+body.access-locked .view-only,
+body.access-locked .view-only-block {
+  display: none !important;
+}
+body:not(.access-locked) .locked-only {
+  display: none !important;
+}
+.viewer-only {
+  display: none !important;
+}
+body.view-granted:not(.admin-mode) .viewer-only {
+  display: inline-flex !important;
+}
+
+.access-gate-section {
+  padding: 28px 0 40px;
+}
+.access-gate-card {
+  max-width: 460px;
+  margin: -36px auto 0;
+  position: relative;
+  z-index: 10;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 28px 26px 24px;
+  text-align: center;
+}
+.access-gate-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 14px;
+  border-radius: 14px;
+  background: var(--blue-50);
+  border: 1px solid var(--blue-100);
+  color: var(--navy-800);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.access-gate-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.access-gate-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--navy-700);
+  background: var(--blue-50);
+  border: 1px solid var(--blue-100);
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+.access-gate-card h3 {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+.access-gate-desc {
+  margin: 0 0 20px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.access-gate-card form {
+  text-align: left;
+}
+.access-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.access-input-wrap input {
+  width: 100%;
+  padding-right: 40px;
+}
+.btn-toggle-eye {
+  position: absolute;
+  right: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-toggle-eye:hover {
+  color: var(--navy-800);
+  background: var(--bg-subtle);
+}
+.btn-toggle-eye .icon {
+  width: 17px;
+  height: 17px;
+}
+.access-submit-btn {
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 14px;
+  margin-top: 8px;
+}
+.access-gate-footer {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--blue-600);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+/* --------------------------------------------------------------------------
    Print Stylesheet & Kop Surat Cetak
    -------------------------------------------------------------------------- */
 .print-header,
@@ -1365,7 +1502,7 @@ body.admin-mode .col-aksi-head, body.admin-mode .col-aksi-cell { display: table-
     color: #000000 !important;
     font-family: "Josefin Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
   }
-  .topbar, .site-header, .hero, .stats, .filters,
+  .topbar, .site-header, .hero, .stats, .filters, .access-gate-section,
   .table-scroll-hint, .no-print, .btn-scroll-top, .toast-container, .site-footer {
     display: none !important;
   }

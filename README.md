@@ -65,6 +65,7 @@ Pengaturan server dan database disimpan di file `.env` (file ini tidak ikut ter-
 ```env
 ADMIN_USER=disnaker
 ADMIN_PASSWORD=ganti-password-anda
+VIEW_ACCESS_CODE=ganti-kode-akses
 SESSION_SECRET=ganti-dengan-string-acak-panjang
 PORT=3000
 

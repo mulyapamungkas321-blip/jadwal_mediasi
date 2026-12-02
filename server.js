@@ -43,20 +43,28 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
   throw new Error("ADMIN_PASSWORD belum diatur. Salin .env.example menjadi .env lalu isi ADMIN_PASSWORD.");
 }
+const VIEW_ACCESS_CODE = process.env.VIEW_ACCESS_CODE;
+if (!VIEW_ACCESS_CODE) {
+  throw new Error("VIEW_ACCESS_CODE belum diatur. Salin .env.example menjadi .env lalu isi VIEW_ACCESS_CODE.");
+}
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 
-/* ------------------------ Hashing password (scrypt) --------------------- */
-const passwordSalt = crypto.randomBytes(16);
-const passwordHash = crypto.scryptSync(ADMIN_PASSWORD, passwordSalt, 64);
-
-function verifyPassword(candidate) {
-  try {
-    const candHash = crypto.scryptSync(String(candidate), passwordSalt, 64);
-    return crypto.timingSafeEqual(candHash, passwordHash);
-  } catch (e) {
-    return false;
-  }
+/* ------------------------ Hashing rahasia (scrypt) ---------------------- */
+function createSecretVerifier(secret) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(secret), salt, 64);
+  return function verify(candidate) {
+    try {
+      const candHash = crypto.scryptSync(String(candidate), salt, 64);
+      return crypto.timingSafeEqual(candHash, hash);
+    } catch (e) {
+      return false;
+    }
+  };
 }
+
+const verifyPassword = createSecretVerifier(ADMIN_PASSWORD);
+const verifyAccessCode = createSecretVerifier(VIEW_ACCESS_CODE);
 
 function safeEqualStr(a, b) {
   const ba = Buffer.from(String(a));
@@ -64,6 +72,54 @@ function safeEqualStr(a, b) {
   if (ba.length !== bb.length) return false;
   return crypto.timingSafeEqual(ba, bb);
 }
+
+/* -------------------------- Rate limiter percobaan ---------------------- */
+function createAttemptLimiter(maxAttempts, windowMs) {
+  const attempts = new Map();
+
+  function getEntry(key, now) {
+    const entry = attempts.get(key);
+    if (!entry || now >= entry.resetAt) {
+      return null;
+    }
+    return entry;
+  }
+
+  function cleanup(now) {
+    for (const [key, entry] of attempts.entries()) {
+      if (now >= entry.resetAt) attempts.delete(key);
+    }
+  }
+
+  return {
+    check(req) {
+      const now = Date.now();
+      const key = req.ip || (req.socket && req.socket.remoteAddress) || "unknown";
+      const entry = getEntry(key, now);
+      if (entry && entry.count >= maxAttempts) {
+        const waitSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+        return { blocked: true, waitSec, key };
+      }
+      return { blocked: false, waitSec: 0, key };
+    },
+    recordFailure(key) {
+      const now = Date.now();
+      if (attempts.size > 500) cleanup(now);
+      const entry = getEntry(key, now);
+      if (!entry) {
+        attempts.set(key, { count: 1, resetAt: now + windowMs });
+      } else {
+        entry.count += 1;
+      }
+    },
+    clear(key) {
+      attempts.delete(key);
+    }
+  };
+}
+
+const accessLimiter = createAttemptLimiter(5, 5 * 60 * 1000);
+const loginLimiter = createAttemptLimiter(5, 5 * 60 * 1000);
 
 /* ------------------------------ Normalisasi ----------------------------- */
 function str(v, fallback) {
@@ -110,13 +166,66 @@ app.use(
   })
 );
 
+function hasViewAccess(req) {
+  return Boolean(req.session && (req.session.canView || req.session.user));
+}
+
 function requireAuthApi(req, res, next) {
   if (req.session && req.session.user) return next();
   return res.status(401).json({ error: "Tidak terautentikasi. Silakan login." });
 }
 
+function requireViewAccessApi(req, res, next) {
+  if (hasViewAccess(req)) return next();
+  return res.status(401).json({ error: "Akses ditolak. Masukkan kode akses Disnaker untuk melihat jadwal." });
+}
+
+function formatWaitDuration(sec) {
+  if (sec < 60) return sec + " detik";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s > 0 ? m + " menit " + s + " detik" : m + " menit";
+}
+
 /* ------------------------------ API: auth ------------------------------- */
+app.post("/api/access", (req, res) => {
+  const limit = accessLimiter.check(req);
+  if (limit.blocked) {
+    return res.status(429).json({
+      error: "Terlalu banyak percobaan kode akses gagal. Coba lagi dalam " + formatWaitDuration(limit.waitSec) + "."
+    });
+  }
+  const body = req.body || {};
+  const code = body.code;
+  if (typeof code !== "string" || !code.trim()) {
+    return res.status(400).json({ error: "Kode akses wajib diisi." });
+  }
+  if (verifyAccessCode(code.trim())) {
+    accessLimiter.clear(limit.key);
+    req.session.canView = true;
+    return res.json({ ok: true, canView: true });
+  }
+  accessLimiter.recordFailure(limit.key);
+  return res.status(401).json({ error: "Kode akses Disnaker tidak valid." });
+});
+
+function destroySession(req, res) {
+  if (!req.session) return res.json({ ok: true });
+  req.session.destroy(() => {
+    res.clearCookie("disnaker.sid");
+    res.json({ ok: true });
+  });
+}
+
+app.post("/api/access/lock", destroySession);
+
 app.post("/api/login", (req, res) => {
+  const limit = loginLimiter.check(req);
+  if (limit.blocked) {
+    return res.status(429).json({
+      error: "Terlalu banyak percobaan login gagal. Coba lagi dalam " + formatWaitDuration(limit.waitSec) + "."
+    });
+  }
   const body = req.body || {};
   const username = body.username;
   const password = body.password;
@@ -126,27 +235,24 @@ app.post("/api/login", (req, res) => {
   const userOk = safeEqualStr(username, ADMIN_USER);
   const passOk = verifyPassword(password);
   if (userOk && passOk) {
+    loginLimiter.clear(limit.key);
     req.session.user = ADMIN_USER;
-    return res.json({ ok: true, user: ADMIN_USER });
+    req.session.canView = true;
+    return res.json({ ok: true, user: ADMIN_USER, canView: true });
   }
+  loginLimiter.recordFailure(limit.key);
   return res.status(401).json({ error: "Username atau password salah." });
 });
 
-app.post("/api/logout", (req, res) => {
-  if (!req.session) return res.json({ ok: true });
-  req.session.destroy(() => {
-    res.clearCookie("disnaker.sid");
-    res.json({ ok: true });
-  });
-});
+app.post("/api/logout", destroySession);
 
 app.get("/api/session", (req, res) => {
   const user = (req.session && req.session.user) || null;
-  res.json({ loggedIn: !!user, user });
+  res.json({ loggedIn: !!user, user, canView: hasViewAccess(req) });
 });
 
 /* ----------------------------- API: jadwal ------------------------------ */
-app.get("/api/jadwal", async (req, res) => {
+app.get("/api/jadwal", requireViewAccessApi, async (req, res) => {
   try {
     const list = await db.getAllJadwal();
     res.json(list);

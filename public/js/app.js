@@ -14,6 +14,7 @@
   };
 
   var isAdmin = false;
+  var canView = false;
   var els = {};
 
   function $(id) {
@@ -278,6 +279,7 @@
   }
 
   function loadData(showLoading) {
+    if (!canView) return Promise.resolve();
     if (showLoading) setLoading();
     return Api.getJadwal().then(function (data) {
       state.data = Array.isArray(data) ? data : [];
@@ -286,10 +288,95 @@
       renderStats();
       render();
     }).catch(function (err) {
+      if (err && err.status === 401) {
+        setAdminMode(false);
+        setViewAccess(false);
+        showAccessError("Sesi akses berakhir. Silakan masukkan kode akses kembali.");
+        return;
+      }
       if (showLoading) {
         els.tbody.innerHTML = "";
       }
       showLoadError(err);
+    });
+  }
+
+  /* --------------------------- Gerbang Akses ---------------------------- */
+  function setAccessInputVisible(visible) {
+    if (!els.accessCode) return;
+    els.accessCode.type = visible ? "text" : "password";
+    var btn = $("btn-toggle-access-code");
+    if (btn) {
+      btn.setAttribute("aria-label", visible ? "Sembunyikan kode akses" : "Tampilkan kode akses");
+      btn.title = visible ? "Sembunyikan kode akses" : "Tampilkan kode akses";
+    }
+  }
+
+  function showAccessError(msg) {
+    if (!els.accessError) return;
+    els.accessError.textContent = msg;
+    els.accessError.style.display = "block";
+  }
+
+  function setViewAccess(granted) {
+    canView = Boolean(granted);
+    document.body.classList.toggle("access-locked", !canView);
+    document.body.classList.toggle("view-granted", canView);
+    if (!canView) {
+      state.data = [];
+      if (els.tbody) els.tbody.innerHTML = "";
+      if (els.empty) els.empty.style.display = "none";
+      if (els.resultCount) els.resultCount.textContent = "Menampilkan 0 jadwal";
+      if (els.statTotal) els.statTotal.textContent = "0";
+      if (els.statMediasi) els.statMediasi.textContent = "0";
+      if (els.statKlarifikasi) els.statKlarifikasi.textContent = "0";
+      if (els.statRuangan) els.statRuangan.textContent = "0";
+      closeDetailModal();
+      setAccessInputVisible(false);
+      if (els.accessCode) {
+        setTimeout(function () { els.accessCode.focus(); }, 60);
+      }
+    }
+  }
+
+  function onAccessSubmit(e) {
+    e.preventDefault();
+    if (els.accessError) els.accessError.style.display = "none";
+    var btn = $("btn-access-submit");
+    btn.disabled = true;
+    btn.textContent = "Memeriksa...";
+
+    Api.verifyAccess(els.accessCode.value)
+      .then(function () {
+        els.accessForm.reset();
+        setAccessInputVisible(false);
+        setViewAccess(true);
+        showToast("Kode akses valid. Jadwal dibuka.");
+        return loadData(true);
+      })
+      .catch(function (err) {
+        showAccessError(err.message || "Kode akses tidak valid.");
+        if (els.accessCode) {
+          els.accessCode.focus();
+          els.accessCode.select();
+        }
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.innerHTML =
+          '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg><span>Buka Jadwal Sidang</span>';
+      });
+  }
+
+  function onLockAccess() {
+    Api.lockAccess().then(function () {
+      setAdminMode(false);
+      setViewAccess(false);
+      if (els.accessError) els.accessError.style.display = "none";
+      showToast("Tampilan jadwal dikunci.");
+    }).catch(function () {
+      setAdminMode(false);
+      setViewAccess(false);
     });
   }
 
@@ -463,10 +550,11 @@
     Api.login($("login-username").value.trim(), $("login-password").value)
       .then(function (res) {
         closeLogin();
+        setViewAccess(true);
         setAdminMode(true);
         $("current-user").textContent = (res && res.user) || "admin";
         showToast("Login admin berhasil!");
-        return loadData(false);
+        return loadData(true);
       })
       .catch(function (err) {
         showLoginError(err.message || "Username atau password tidak cocok.");
@@ -481,10 +569,12 @@
   function onLogout() {
     Api.logout().then(function () {
       setAdminMode(false);
-      showToast("Berhasil logout.");
-      return loadData(false);
+      setViewAccess(false);
+      if (els.accessError) els.accessError.style.display = "none";
+      showToast("Berhasil logout. Tampilan jadwal dikunci.");
     }).catch(function () {
       setAdminMode(false);
+      setViewAccess(false);
     });
   }
 
@@ -646,6 +736,25 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
 
+    /* Gerbang Kode Akses Disnaker */
+    if (els.accessForm) {
+      els.accessForm.addEventListener("submit", onAccessSubmit);
+    }
+    var btnToggleCode = $("btn-toggle-access-code");
+    if (btnToggleCode && els.accessCode) {
+      btnToggleCode.addEventListener("click", function () {
+        setAccessInputVisible(els.accessCode.type === "password");
+      });
+    }
+    var btnAccessToLogin = $("btn-access-to-login");
+    if (btnAccessToLogin) {
+      btnAccessToLogin.addEventListener("click", openLogin);
+    }
+    var btnLockAccess = $("btn-lock-access");
+    if (btnLockAccess) {
+      btnLockAccess.addEventListener("click", onLockAccess);
+    }
+
     /* Admin Events */
     $("btn-login-open").addEventListener("click", openLogin);
     $("btn-login-close").addEventListener("click", closeLogin);
@@ -687,27 +796,41 @@
     els.loginModal = $("login-modal");
     els.loginForm = $("login-form");
     els.loginError = $("login-error");
+    els.accessForm = $("access-form");
+    els.accessCode = $("access-code");
+    els.accessError = $("access-error");
     els.toastContainer = $("toast-container");
 
     bindEvents();
-    loadData(true);
 
-    /* Cek sesi login admin */
+    /* Cek sesi akses / login admin terlebih dahulu */
     Api.session().then(function (s) {
       if (s && s.loggedIn) {
+        setViewAccess(true);
         setAdminMode(true);
         $("current-user").textContent = s.user || "admin";
+        loadData(true);
+      } else if (s && s.canView) {
+        setViewAccess(true);
+        loadData(true);
+      } else {
+        setViewAccess(false);
       }
-    }).catch(function () {});
+    }).catch(function () {
+      setViewAccess(false);
+      showAccessError("Tidak dapat terhubung ke server. Pastikan server Node.js sudah dijalankan.");
+    });
 
     /* Jam Digital Realtime */
     updateClock();
     setInterval(updateClock, 1000);
 
     /* Auto-refresh data tiap 30 detik & saat tab kembali aktif */
-    setInterval(function () { loadData(false); }, REFRESH_MS);
+    setInterval(function () {
+      if (canView) loadData(false);
+    }, REFRESH_MS);
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible") loadData(false);
+      if (canView && document.visibilityState === "visible") loadData(false);
     });
 
     $("tahun").textContent = new Date().getFullYear();
